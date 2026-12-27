@@ -1,0 +1,35 @@
+name: Backend checks
+
+on:
+  push:
+    branches:
+      - main
+      - feature/ddzppk-backend-api
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install dependencies
+        run: npm install
+      - name: Run security unit tests
+        run: npm test
+      - name: Check JavaScript syntax
+        run: |
+          node --check server.js
+          node --check migrate.js
+          node --check db.js
+          node --check security.js
+          node --check agent.js
