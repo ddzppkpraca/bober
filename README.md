@@ -55,10 +55,10 @@ Repo zawiera render.yaml dla usługi API i testowej bazy PostgreSQL w regionie F
 ## Agent CPU/RAM
 Agent nie mierzy zasobów bota Discord ani API Render, tylko maszynę, na której działa. W folderze głównym uruchom:
 
-    cp agent.env.example .env.agent
+    cp agent.env.example .env
     npm install
 
-Ustaw API_BASE_URL i ten sam METRICS_INGEST_TOKEN, co w API, po czym uruchom:
+Na osobnym hoście agenta ustaw API_BASE_URL i ten sam METRICS_INGEST_TOKEN, co w API, w jego pliku .env, po czym uruchom:
 
     node agent.js
 
