@@ -3,12 +3,16 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "start": "node server.js",
+    "start:production": "npm run migrate && node server.js",
     "start:agent": "node agent.js",
     "dev": "node --watch server.js",
-    "migrate": "node migrate.js"
+    "migrate": "node migrate.js",
+    "test": "node --test"
   },
   "dependencies": {
     "cookie-parser": "^1.4.7",
