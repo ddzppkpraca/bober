@@ -33,3 +33,4 @@ jobs:
           node --check db.js
           node --check security.js
           node --check agent.js
+          node --check public/moderator-panel.js
