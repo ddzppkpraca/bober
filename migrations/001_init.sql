@@ -26,3 +26,7 @@ CREATE TABLE IF NOT EXISTS host_metrics (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS host_metrics_created_idx ON host_metrics(created_at DESC);
+
+-- Forward-compatible additions for installations that already have the base tables.
+ALTER TABLE moderator_sessions ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMPTZ;
+ALTER TABLE moderator_sessions ADD COLUMN IF NOT EXISTS note_saved_at TIMESTAMPTZ;
