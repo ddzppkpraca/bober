@@ -37,7 +37,7 @@ async function loadSession(req) {
   const raw = req.cookies[sessionCookie];
   if (!raw) return null;
   const result = await pool.query(
-    `SELECT id, discord_user_id, discord_username, created_at, expires_at FROM moderator_sessions WHERE session_token_hash=$1 AND expires_at>NOW()`,
+    `SELECT id, discord_user_id, discord_username, created_at, expires_at, note_saved_at FROM moderator_sessions WHERE session_token_hash=$1 AND expires_at>NOW() AND revoked_at IS NULL`,
     [sha256(raw)]
   );
   if (!result.rowCount) return null;
@@ -45,7 +45,7 @@ async function loadSession(req) {
   // Re-check role on authenticated requests so removed moderators lose access.
   const member = await discordFetch(`/guilds/${guildId}/members/${s.discord_user_id}`);
   if (!member.roles?.includes(roleId)) {
-    await pool.query('DELETE FROM moderator_sessions WHERE id=$1', [s.id]);
+    await pool.query('UPDATE moderator_sessions SET revoked_at=NOW() WHERE id=$1', [s.id]);
     return null;
   }
   return s;
@@ -113,17 +113,18 @@ app.get('/api/me', async (req,res) => {
   try {
     const s = await loadSession(req);
     if (!s) { res.clearCookie(sessionCookie, cookieOptions); return res.status(401).json({ authenticated:false }); }
-    res.json({ authenticated:true, user:{ id:s.discord_user_id, username:s.discord_username }, sessionStartedAt:s.created_at });
+    res.json({ authenticated:true, user:{ id:s.discord_user_id, username:s.discord_username }, sessionStartedAt:s.created_at, needsSessionNote:!s.note_saved_at });
   } catch (e) { console.error(e.message); res.status(503).json({ error:'discord_verification_unavailable' }); }
 });
 app.post('/api/logout', requireSameOrigin, async (req,res) => {
   const raw = req.cookies[sessionCookie];
-  if (raw) await pool.query('DELETE FROM moderator_sessions WHERE session_token_hash=$1', [sha256(raw)]);
+  if (raw) await pool.query('UPDATE moderator_sessions SET revoked_at=NOW() WHERE session_token_hash=$1', [sha256(raw)]);
   res.clearCookie(sessionCookie, cookieOptions); res.json({ ok:true });
 });
 app.get('/api/notes', async (req,res) => {
   try {
     const s = await loadSession(req); if (!s) return res.status(401).json({ error:'unauthorized' });
+    if (!s.note_saved_at) return res.status(428).json({ error:'session_note_required' });
     const result = await pool.query('SELECT id,discord_username,note,created_at FROM moderator_notes ORDER BY created_at DESC LIMIT 100');
     res.json({ notes:result.rows });
   } catch (e) { console.error(e.message); res.status(503).json({ error:'notes_unavailable' }); }
@@ -137,12 +138,14 @@ app.post('/api/notes', requireSameOrigin, async (req,res) => {
       `INSERT INTO moderator_notes(session_id,discord_user_id,discord_username,note) VALUES($1,$2,$3,$4) RETURNING id,created_at`,
       [s.id,s.discord_user_id,s.discord_username,note]
     );
+    await pool.query('UPDATE moderator_sessions SET note_saved_at=NOW() WHERE id=$1', [s.id]);
     res.status(201).json({ saved:true, note:result.rows[0] });
   } catch (e) { console.error(e.message); res.status(503).json({ error:'note_save_failed' }); }
 });
 app.get('/api/metrics/latest', async (req,res) => {
   try {
     const s = await loadSession(req); if (!s) return res.status(401).json({ error:'unauthorized' });
+    if (!s.note_saved_at) return res.status(428).json({ error:'session_note_required' });
     const result = await pool.query('SELECT cpu_percent,memory_percent,memory_used_mb,memory_total_mb,host_name,created_at FROM host_metrics ORDER BY created_at DESC LIMIT 1');
     res.json({ metrics:result.rows[0] || null });
   } catch (e) { console.error(e.message); res.status(503).json({ error:'metrics_unavailable' }); }
