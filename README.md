@@ -86,3 +86,9 @@ Ważne: frontend i API powinny docelowo być w obrębie tej samej domeny rejestr
 
 ## Status
 Kod backendu i infrastruktury testowej jest w gałęzi feature/ddzppk-backend-api. To nie oznacza jeszcze wdrożonej usługi: trzeba utworzyć Blueprint w Render, ustawić sekrety, wskazać prawdziwe domeny i przejść test logowania. Nie publikowano strony Webflow.
+
+### Elementy frontendu przygotowane w Webflow
+- Strona szkicu ma dołączony kontener interfejsu logowania, formularz check-in, historię notatek i wskaźniki CPU/RAM.
+- Skrypt frontendowy znajduje się w `public/moderator-panel.js` i jest dołączony do elementu HTML Embed na stronie szkicu przez adres raw GitHub z kontrolą SRI.
+- Kontener ma atrybut `data-api-base`; obecnie celowo zawiera adres zastępczy `https://YOUR-API-SERVICE.onrender.com`. Po utworzeniu API należy zmienić ten atrybut na rzeczywisty URL usługi i ustawić identyczny origin w `WEB_ORIGIN`.
+- Formularz i odczyty panelu korzystają z `credentials: include`; publikacja jest zablokowana do czasu skonfigurowania rzeczywistej domeny i testów logowania.
