@@ -4,7 +4,6 @@ import cors from 'cors';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';
-import crypto from 'node:crypto';
 import { pool } from './db.js';
 import { sha256, randomToken, signState, safeEqual } from './security.js';
 
@@ -30,6 +29,7 @@ async function discordFetch(path, options = {}) {
   const response = await fetch(`https://discord.com/api/v10${path}`, {
     ...options, headers: { Authorization: `Bot ${process.env.DISCORD_BOT_TOKEN}`, ...(options.headers || {}) }
   });
+  if (response.status === 404) return null;
   if (!response.ok) throw new Error(`Discord API returned ${response.status}`);
   return response.json();
 }
@@ -44,7 +44,7 @@ async function loadSession(req) {
   const s = result.rows[0];
   // Re-check role on authenticated requests so removed moderators lose access.
   const member = await discordFetch(`/guilds/${guildId}/members/${s.discord_user_id}`);
-  if (!member.roles?.includes(roleId)) {
+  if (!member || !member.roles?.includes(roleId)) {
     await pool.query('UPDATE moderator_sessions SET revoked_at=NOW() WHERE id=$1', [s.id]);
     return null;
   }
@@ -55,7 +55,14 @@ function requireSameOrigin(req, res, next) {
   if (origin !== process.env.WEB_ORIGIN) return res.status(403).json({ error: 'origin_not_allowed' });
   next();
 }
-app.get('/health', (_req,res) => res.json({ ok: true, service: 'DDZPPK TEAM moderator API' }));
+app.get('/health', async (_req,res) => {
+  try {
+    await pool.query('SELECT 1');
+    res.json({ ok: true, service: 'DDZPPK TEAM moderator API' });
+  } catch {
+    res.status(503).json({ ok:false, error:'database_unavailable' });
+  }
+});
 
 app.get('/auth/discord', (_req,res) => {
   const state = randomToken();
@@ -94,10 +101,10 @@ app.get('/auth/discord/callback', async (req,res) => {
     if (!userResponse.ok) throw new Error('Discord user lookup failed');
     const user = await userResponse.json();
     const member = await discordFetch(`/guilds/${guildId}/members/${user.id}`);
-    if (!member.roles?.includes(roleId)) return res.status(403).send('Brak wymaganej roli moderatora na serwerze DDZPPK TEAM.');
+    if (!member || !member.roles?.includes(roleId)) return res.status(403).send('Brak wymaganej roli moderatora na serwerze DDZPPK TEAM.');
     const rawSession = randomToken();
     const expires = new Date(Date.now() + 7*24*60*60*1000);
-    const saved = await pool.query(
+    await pool.query(
       `INSERT INTO moderator_sessions(session_token_hash,discord_user_id,discord_username,expires_at) VALUES($1,$2,$3,$4) RETURNING id`,
       [sha256(rawSession), user.id, user.global_name || user.username, expires]
     );
