@@ -19,7 +19,9 @@ app.use(express.json({ limit: '20kb' }));
 app.use(cookieParser());
 app.use(rateLimit({ windowMs: 60_000, limit: 120, standardHeaders: true, legacyHeaders: false }));
 
-const cookieOptions = { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/' };
+const configuredSameSite = String(process.env.COOKIE_SAME_SITE || 'lax').toLowerCase();
+if (!['lax','strict','none'].includes(configuredSameSite)) throw new Error('COOKIE_SAME_SITE must be lax, strict, or none.');
+const cookieOptions = { httpOnly: true, secure: process.env.NODE_ENV === 'production' || configuredSameSite === 'none', sameSite: configuredSameSite, path: '/' };
 const sessionCookie = 'ddzppk_session';
 const stateCookie = 'ddzppk_oauth_state';
 const guildId = process.env.DISCORD_GUILD_ID || '772788544917209099';
@@ -124,9 +126,15 @@ app.get('/api/me', async (req,res) => {
   } catch (e) { console.error(e.message); res.status(503).json({ error:'discord_verification_unavailable' }); }
 });
 app.post('/api/logout', requireSameOrigin, async (req,res) => {
-  const raw = req.cookies[sessionCookie];
-  if (raw) await pool.query('UPDATE moderator_sessions SET revoked_at=NOW() WHERE session_token_hash=$1', [sha256(raw)]);
-  res.clearCookie(sessionCookie, cookieOptions); res.json({ ok:true });
+  try {
+    const raw = req.cookies[sessionCookie];
+    if (raw) await pool.query('UPDATE moderator_sessions SET revoked_at=NOW() WHERE session_token_hash=$1', [sha256(raw)]);
+    res.clearCookie(sessionCookie, cookieOptions);
+    res.json({ ok:true });
+  } catch (e) {
+    console.error('Logout error:', e.message);
+    res.status(503).json({ error:'logout_unavailable' });
+  }
 });
 app.get('/api/notes', async (req,res) => {
   try {
@@ -141,11 +149,22 @@ app.post('/api/notes', requireSameOrigin, async (req,res) => {
     const s = await loadSession(req); if (!s) return res.status(401).json({ error:'unauthorized' });
     const note = String(req.body?.note || '').trim();
     if (!note || note.length > 5000) return res.status(400).json({ error:'note_must_be_1_to_5000_chars' });
-    const result = await pool.query(
-      `INSERT INTO moderator_notes(session_id,discord_user_id,discord_username,note) VALUES($1,$2,$3,$4) RETURNING id,created_at`,
-      [s.id,s.discord_user_id,s.discord_username,note]
-    );
-    await pool.query('UPDATE moderator_sessions SET note_saved_at=NOW() WHERE id=$1', [s.id]);
+    const client = await pool.connect();
+    let result;
+    try {
+      await client.query('BEGIN');
+      result = await client.query(
+        `INSERT INTO moderator_notes(session_id,discord_user_id,discord_username,note) VALUES($1,$2,$3,$4) RETURNING id,created_at`,
+        [s.id,s.discord_user_id,s.discord_username,note]
+      );
+      await client.query('UPDATE moderator_sessions SET note_saved_at=NOW() WHERE id=$1', [s.id]);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
     res.status(201).json({ saved:true, note:result.rows[0] });
   } catch (e) { console.error(e.message); res.status(503).json({ error:'note_save_failed' }); }
 });
@@ -161,11 +180,16 @@ app.post('/api/metrics', async (req,res) => {
   if (!safeEqual(req.get('x-metrics-token') || '', process.env.METRICS_INGEST_TOKEN)) return res.status(401).json({ error:'invalid_agent_token' });
   const { cpuPercent, memoryPercent, memoryUsedMb, memoryTotalMb, hostName } = req.body || {};
   if (![cpuPercent,memoryPercent].every(v => Number.isFinite(Number(v)) && Number(v)>=0 && Number(v)<=100)) return res.status(400).json({ error:'invalid_metrics' });
-  await pool.query(
-    `INSERT INTO host_metrics(cpu_percent,memory_percent,memory_used_mb,memory_total_mb,host_name) VALUES($1,$2,$3,$4,$5)`,
-    [Number(cpuPercent),Number(memoryPercent),Number(memoryUsedMb)||null,Number(memoryTotalMb)||null,String(hostName||'host').slice(0,120)]
-  );
-  res.status(202).json({ accepted:true });
+  try {
+    await pool.query(
+      `INSERT INTO host_metrics(cpu_percent,memory_percent,memory_used_mb,memory_total_mb,host_name) VALUES($1,$2,$3,$4,$5)`,
+      [Number(cpuPercent),Number(memoryPercent),Number(memoryUsedMb)||null,Number(memoryTotalMb)||null,String(hostName||'host').slice(0,120)]
+    );
+    res.status(202).json({ accepted:true });
+  } catch (e) {
+    console.error('Metrics ingest error:', e.message);
+    res.status(503).json({ error:'metrics_ingest_unavailable' });
+  }
 });
 
 const port = Number(process.env.PORT || 3001);
